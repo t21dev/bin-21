@@ -59,14 +59,14 @@
 | Language | TypeScript 5 (strict mode) |
 | Styling | Tailwind CSS 4, Geist + Geist Mono, [Lucide](https://lucide.dev) icons |
 | Database | SQLite via [Drizzle ORM](https://orm.drizzle.team) + [better-sqlite3](https://github.com/WiseLibs/better-sqlite3) |
-| Object Storage | [Cloudflare R2](https://developers.cloudflare.com/r2/) (S3-compatible) |
+| Object Storage | Any S3-compatible store: a [Railway Bucket](https://docs.railway.com/storage-buckets), [Cloudflare R2](https://developers.cloudflare.com/r2/), MinIO |
 | Syntax Highlighting | [Shiki](https://shiki.style) (150+ languages) |
 | Markdown | [React Markdown](https://github.com/remarkjs/react-markdown) + remark-gfm |
 | Encryption | Web Crypto API (AES-256-GCM + PBKDF2) |
 | Rate Limiting | In-memory sliding window (single-instance by design) |
 | Charts | [Recharts](https://recharts.org) + [Evil Charts](https://evilcharts.com) (admin analytics) |
 | Validation | [Zod](https://zod.dev) |
-| Deployment | [Railway](https://railway.com) — one service + a volume |
+| Deployment | [Railway](https://railway.com): one service, a volume and a bucket |
 
 ## Architecture
 
@@ -96,51 +96,33 @@ bin-21/
   types/                  # Shared TypeScript types
 ```
 
-**Data flow:** Client form -> server function (validates with Zod) -> Service (uploads content to R2, saves metadata to SQLite) -> Returns paste ID -> Redirect to view page.
+**Data flow:** Client form -> server function (validates with Zod) -> Service (uploads content to object storage, saves metadata to SQLite) -> Returns paste ID -> Redirect to view page.
 
-Paste content is stored in Cloudflare R2, never in the database. Encrypted pastes use client-side AES-256-GCM - the password never reaches the server.
+Paste content is stored in S3-compatible object storage (a Railway Bucket, Cloudflare R2, MinIO, ...), never in the database. Encrypted pastes use client-side AES-256-GCM - the password never reaches the server.
 
 **Single-instance by design.** The SQLite file lives on a mounted volume, and Railway does not allow replicas on a service with a volume. That is what makes in-memory rate limiting and the in-process janitor correct. The trade-offs: no horizontal scaling, and brief downtime on redeploy.
 
-## Getting Started
+## Run it locally
 
-### Prerequisites
-
-- Node.js 20+
-- Cloudflare R2 bucket
-
-No database server to run — SQLite is a file, created automatically on first boot.
-
-### Setup
+You need Node.js 20+ and Docker (for MinIO, a local S3-compatible store that holds paste content).
 
 ```bash
 git clone https://github.com/t21dev/bin-21.git
 cd bin-21
 npm install
-cp .env.example .env
-```
-
-Edit `.env` with your credentials:
-
-```env
-# Optional locally — defaults to ./.data/bin21.db
-DATABASE_PATH=./.data/bin21.db
-R2_ACCOUNT_ID=your-account-id
-R2_ACCESS_KEY_ID=your-access-key
-R2_SECRET_ACCESS_KEY=your-secret-key
-R2_BUCKET_NAME=bin21-pastes
-NEXT_PUBLIC_APP_URL=http://localhost:3000
-```
-
-Start the dev server — migrations run automatically on boot:
-
-```bash
+npm run bootstrap   # writes .env with a new ADMIN_TOKEN, starts MinIO, creates the bucket
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
+Open [http://localhost:3000](http://localhost:3000). SQLite needs no server: the file and its tables are created on first
+start. The admin dashboard is at [/admin](http://localhost:3000/admin); sign in with `ADMIN_TOKEN` from `.env`.
+`npm run bootstrap` never overwrites an existing `.env`, and tells you when Docker isn't running.
 
-> Leave `JANITOR_ENABLED` unset locally. It deletes expired pastes **and their R2 objects**, so a dev machine pointed at a production bucket would reclaim live storage.
+To use Cloudflare R2, AWS S3 or another store instead of MinIO, set the `S3_*` values in `.env` (or the older `R2_*`
+ones); `.env.example` explains each variable.
+
+> `JANITOR_ENABLED` stays off locally. It deletes expired pastes **and their objects**, so a dev machine pointed at a
+> production bucket would reclaim live storage.
 
 ### Commands
 
@@ -160,14 +142,24 @@ npm run db:studio    # Open Drizzle Studio
 
 ### Railway (Recommended)
 
-1. Create a new project on [Railway](https://railway.com)
-2. Connect your GitHub repo
-3. Attach a **volume** to the service, mounted at `/data`
-4. Set environment variables from `.env.example` — in particular `DATABASE_PATH=/data/bin21.db` and `JANITOR_ENABLED=true`
-5. Enable **automated volume backups**. The volume is now the only copy of your paste metadata; there is no managed database to fall back on
-6. Deploy
+[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/new/template/TEMPLATE_CODE?utm_medium=integration&utm_source=button&utm_campaign=bin-21)
 
-No database or cache service is needed — one service plus a volume.
+The template deploys one service with a volume at `/data` (the SQLite file) and a Railway Bucket (paste content), all
+wired with references: there is nothing to fill in. It generates `ADMIN_TOKEN`, turns the janitor on and uses the
+service's own domain for links.
+
+**First login.** Open `https://<your-domain>/admin` and paste the token from **web → Variables → `ADMIN_TOKEN`**. To
+change it, set a new value there and redeploy.
+
+Turn on **automated volume backups** for the volume: it is the only copy of your paste metadata.
+
+**Make the code yours.** A template deploy builds from this repo. To edit the code, open the service's
+**Settings → Source** and click **Eject**: Railway copies the repo to your GitHub account and deploys from your copy.
+
+By hand instead: connect this repo to a service, attach a volume at `/data`, and set the `S3_*` (or `R2_*`) variables
+from `.env.example`. On Railway, `DATABASE_PATH`, `JANITOR_ENABLED` and `NEXT_PUBLIC_APP_URL` default correctly.
+
+No database or cache service is needed: one service, a volume and a bucket.
 
 ### Docker
 
@@ -198,7 +190,7 @@ CMD ["node", "--max-old-space-size=256", ".output/server/index.mjs"]
 - **Client-side encryption**: Password-protected pastes are encrypted in your browser using AES-256-GCM with PBKDF2 key derivation (100,000 iterations). The plaintext password never reaches the server.
 - **No tracking**: No analytics, no cookies (beyond theme preference), no user accounts.
 - **IP hashing**: IPs are salted and hashed for rate limiting. Raw IPs are never stored.
-- **Burn after reading**: Paste is permanently deleted from both database and R2 after first view.
+- **Burn after reading**: Paste is permanently deleted from both the database and object storage after first view.
 - **Expiration**: Expired pastes are automatically cleaned up.
 
 ## Rate Limits
@@ -222,6 +214,8 @@ Contributions are welcome. Please open an issue first to discuss what you'd like
 ## License
 
 [MIT](LICENSE) - do whatever you want with it.
+
+Not affiliated with Railway or Cloudflare.
 
 ---
 
