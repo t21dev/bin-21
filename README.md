@@ -142,7 +142,7 @@ npm run db:studio    # Open Drizzle Studio
 
 ### Railway (Recommended)
 
-[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/new/template/TEMPLATE_CODE?utm_medium=integration&utm_source=button&utm_campaign=bin-21)
+[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/new/template/lC9SAR?utm_medium=integration&utm_source=button&utm_campaign=bin-21)
 
 The template deploys one service with a volume at `/data` (the SQLite file) and a Railway Bucket (paste content), all
 wired with references: there is nothing to fill in. It generates `ADMIN_TOKEN`, turns the janitor on and uses the
