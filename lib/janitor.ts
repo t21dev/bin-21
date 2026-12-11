@@ -19,8 +19,10 @@ export function startJanitor(): void {
 
   // Deletion is destructive and reaches the shared R2 bucket, so the janitor
   // never runs from a dev machine unless explicitly opted in. Set
-  // JANITOR_ENABLED=true on the server (and only there).
-  const enabled = process.env.JANITOR_ENABLED === 'true'
+  // JANITOR_ENABLED=true on the server (and only there). On Railway it is on
+  // unless JANITOR_ENABLED=false, so a template deploy reclaims expired pastes.
+  const flag = process.env.JANITOR_ENABLED
+  const enabled = flag === 'true' || (flag === undefined && !!process.env.RAILWAY_ENVIRONMENT_ID)
   if (!enabled) {
     console.log('[janitor] disabled (set JANITOR_ENABLED=true to enable)')
     return
