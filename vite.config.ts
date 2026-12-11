@@ -18,7 +18,11 @@ export default defineConfig(({ mode }) => {
     // render on both server and client. Kept under its old Next.js name so the
     // Railway variable doesn't need renaming.
     define: {
-      'import.meta.env.NEXT_PUBLIC_APP_URL': JSON.stringify(env.NEXT_PUBLIC_APP_URL || 'https://bin21.dev'),
+      // Unset on Railway: the service's own domain (Railway passes it to the build).
+      'import.meta.env.NEXT_PUBLIC_APP_URL': JSON.stringify(
+        env.NEXT_PUBLIC_APP_URL ||
+          (env.RAILWAY_PUBLIC_DOMAIN ? `https://${env.RAILWAY_PUBLIC_DOMAIN}` : 'http://localhost:3000')
+      ),
     },
     plugins: [
       tsconfigPaths({ projects: ['./tsconfig.json'] }),

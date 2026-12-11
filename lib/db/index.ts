@@ -13,7 +13,9 @@ function createDb(): Db {
   // Railway mounts a volume at /data; locally the DB lives in .data/ (gitignored).
   // Kept as a bare relative/absolute string — passing it through path.resolve()
   // makes Turbopack trace the whole project into the server output.
-  const configured = process.env.DATABASE_PATH
+  // Unset on Railway: use the attached volume (Railway sets RAILWAY_VOLUME_MOUNT_PATH).
+  const volume = process.env.RAILWAY_VOLUME_MOUNT_PATH
+  const configured = process.env.DATABASE_PATH || (volume ? `${volume.replace(/\/$/, '')}/bin21.db` : undefined)
   const file = configured || './.data/bin21.db'
   const dir = dirname(file)
   const isProd = process.env.NODE_ENV === 'production'

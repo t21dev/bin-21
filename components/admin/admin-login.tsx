@@ -31,6 +31,9 @@ export function AdminLogin() {
         <p className="mt-1 font-mono text-xs text-[var(--text-muted)]">
           Enter the admin token to view platform analytics.
         </p>
+        <p className="mt-2 font-mono text-xs text-[var(--text-muted)]">
+          On Railway it is in your service, under Variables, as <code>ADMIN_TOKEN</code>.
+        </p>
       </div>
 
       <div className="flex flex-col gap-2">
