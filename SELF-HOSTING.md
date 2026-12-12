@@ -29,14 +29,27 @@ Back this file up. It is the only copy of your paste metadata. Because SQLite ru
 ### Object Storage (required)
 
 ```env
-R2_ACCOUNT_ID=your-account-id
-R2_ACCESS_KEY_ID=your-access-key
-R2_SECRET_ACCESS_KEY=your-secret-key
-R2_BUCKET_NAME=bin21-pastes
-R2_PUBLIC_URL=https://your-public-url.com
+S3_ENDPOINT=https://s3.us-east-1.amazonaws.com
+S3_ACCESS_KEY_ID=your-access-key
+S3_SECRET_ACCESS_KEY=your-secret-key
+S3_BUCKET=bin21-pastes
+S3_REGION=auto
+S3_FORCE_PATH_STYLE=
 ```
 
-Any S3-compatible storage works. The `R2_ACCOUNT_ID` constructs the endpoint as `https://{R2_ACCOUNT_ID}.r2.cloudflarestorage.com`. For other providers (AWS S3, MinIO, Backblaze B2), modify the endpoint in `server/services/storage.service.ts`.
+Any S3-compatible store works with no code changes: AWS S3, Cloudflare R2, MinIO, Backblaze B2 or a Railway Bucket. Set `S3_ENDPOINT` to the provider's endpoint:
+
+| Provider | `S3_ENDPOINT` | `S3_REGION` | `S3_FORCE_PATH_STYLE` |
+|---|---|---|---|
+| AWS S3 | `https://s3.<region>.amazonaws.com` | the bucket's region | empty |
+| Cloudflare R2 | `https://<account-id>.r2.cloudflarestorage.com` | `auto` | empty |
+| MinIO | `http://minio:9000` (or your MinIO URL) | `auto` | `true` |
+| Backblaze B2 | `https://s3.<region>.backblazeb2.com` | the bucket's region | empty |
+| Railway Bucket | `${{Bucket.ENDPOINT}}` (the template sets it) | `auto` | empty |
+
+The bucket must exist and the key needs read and write access to it.
+
+The older R2-only variables (`R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`) still work. They are used only when the `S3_*` values are empty, and the endpoint is built from `R2_ACCOUNT_ID`.
 
 ### Application (required)
 
@@ -44,7 +57,7 @@ Any S3-compatible storage works. The `R2_ACCOUNT_ID` constructs the endpoint as 
 NEXT_PUBLIC_APP_URL=https://paste.example.com
 ```
 
-The public URL where your instance is accessible. Used for paste links and OpenGraph metadata.
+The public URL where your instance is accessible. Used for paste links and OpenGraph metadata. It is read at **build time**, so pass it when you build the image (below) and rebuild after changing it.
 
 ### Security (recommended)
 
@@ -77,35 +90,7 @@ Enables a dashboard at `/admin` with paste/view totals, language mix, size distr
 
 ### Option 1: Docker
 
-Create a `Dockerfile`:
-
-```dockerfile
-FROM node:20-alpine AS base
-WORKDIR /app
-# better-sqlite3 is a native addon; alpine needs a toolchain to build it if no
-# prebuilt binary matches the platform.
-RUN apk add --no-cache python3 make g++ libc6-compat
-
-FROM base AS deps
-COPY package*.json ./
-RUN npm ci
-
-FROM base AS builder
-COPY --from=deps /app/node_modules ./node_modules
-COPY . .
-RUN npm run build
-
-FROM base AS runner
-ENV NODE_ENV=production
-# .output is self-contained: the server bundle, the node_modules it needs
-# (traced, including the native better-sqlite3 binary), and public assets.
-COPY --from=builder /app/.output ./.output
-COPY --from=builder /app/lib/db/migrations ./lib/db/migrations
-EXPOSE 3000
-CMD ["node", "--max-old-space-size=256", ".output/server/index.mjs"]
-```
-
-Two things to know about this image:
+The repo ships a `Dockerfile` (multi-stage, `node:24-slim`). Three things to know about the image:
 
 - **`lib/db/migrations`** must be copied: migrations are read from disk at boot. Without them the app cannot create its schema.
 - **`.output` is all you need from the build.** Nitro traces the server's dependencies into `.output/server/node_modules`. Shiki, better-sqlite3 and @vercel/og are kept as real packages there (see `traceDeps` in `vite.config.ts`), because Shiki loads grammars on demand and better-sqlite3 is a native addon. Build in the same image/platform you run in.
@@ -114,7 +99,7 @@ Two things to know about this image:
 Build and run:
 
 ```bash
-docker build -t bin21 .
+docker build --build-arg NEXT_PUBLIC_APP_URL=https://paste.example.com -t bin21 .
 docker run -p 3000:3000 -v bin21data:/data --env-file .env bin21
 ```
 
@@ -127,16 +112,20 @@ A single service plus a volume for the SQLite file:
 ```yaml
 services:
   app:
-    build: .
+    build:
+      context: .
+      args:
+        NEXT_PUBLIC_APP_URL: https://paste.example.com
     ports:
       - "3000:3000"
     environment:
       DATABASE_PATH: /data/bin21.db
       NEXT_PUBLIC_APP_URL: https://paste.example.com
-      R2_ACCOUNT_ID: your-account-id
-      R2_ACCESS_KEY_ID: your-access-key
-      R2_SECRET_ACCESS_KEY: your-secret-key
-      R2_BUCKET_NAME: bin21-pastes
+      S3_ENDPOINT: https://<account-id>.r2.cloudflarestorage.com
+      S3_ACCESS_KEY_ID: your-access-key
+      S3_SECRET_ACCESS_KEY: your-secret-key
+      S3_BUCKET: bin21-pastes
+      S3_REGION: auto
       IP_HASH_SALT: change-me
       BOT_PROTECTION_ENABLED: "true"
       JANITOR_ENABLED: "true"
@@ -213,7 +202,7 @@ server {
 
 The `X-Forwarded-For` and `X-Real-IP` headers are important — the rate limiter uses them to identify clients.
 
-## Using MinIO Instead of Cloudflare R2
+## Using MinIO for fully local storage
 
 For fully self-contained storage, use [MinIO](https://min.io) as a drop-in S3-compatible replacement.
 
@@ -233,7 +222,18 @@ Add to your Docker Compose:
       - miniodata:/data
 ```
 
-Then modify the S3 client in `server/services/storage.service.ts` to point to your MinIO instance and set `forcePathStyle: true` in the S3 client config.
+Then point the app at it, with no code changes:
+
+```yaml
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY_ID: minioadmin
+      S3_SECRET_ACCESS_KEY: minioadmin
+      S3_BUCKET: bin21-pastes
+      S3_REGION: auto
+      S3_FORCE_PATH_STYLE: "true"
+```
+
+Create the `bin21-pastes` bucket once in the MinIO console (`http://localhost:9001`), and change the MinIO root password before exposing it.
 
 ## Database Management
 
@@ -266,7 +266,7 @@ npm run build
 
 - **Shiki or better-sqlite3 errors at runtime** — check that `.output/server/node_modules` contains `shiki`, `@shikijs` and `better-sqlite3`. They are traced there by `traceDeps` in `vite.config.ts`; do not remove those entries.
 - **`DATABASE_PATH ... is a relative path` on boot** — in production the path must be absolute (e.g. `/data/bin21.db`) so data lands on the mounted volume.
-- **R2/S3 connection errors** — verify your access key, secret key, and bucket name. Ensure the bucket exists and credentials have read/write permissions.
+- **S3 connection errors** — check `S3_ENDPOINT` and `S3_FORCE_PATH_STYLE` (`true` for MinIO), then verify your access key, secret key, and bucket name. Ensure the bucket exists and credentials have read/write permissions.
 - **All pastes disappear on restart** — `DATABASE_PATH` is pointing at ephemeral storage. Mount a volume and point it there.
 - **`no such table: pastes`** — the `lib/db/migrations` directory is missing from the deployed image. Migrations are read from disk at boot; copy that folder.
 - **`SQLITE_CANTOPEN`** — the process cannot write to the directory holding `DATABASE_PATH`. Check the mount exists and is writable by the container user.
