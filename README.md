@@ -15,6 +15,14 @@
   <img src="https://img.shields.io/badge/TypeScript-5-blue?style=flat-square" alt="TypeScript">
 </p>
 
+<p align="center">
+  <a href="https://railway.com/new/template/bin-21?utm_medium=integration&utm_source=button&utm_campaign=bin-21"><img src="https://railway.com/button.svg" alt="Deploy on Railway" height="40"></a>
+</p>
+
+<p align="center">
+  <a href="https://bin.t21.dev">Live demo</a> · <a href="#railway-recommended">Deploy guide</a> · <a href="SELF-HOSTING.md">Self-hosting</a>
+</p>
+
 ---
 
 ## Screenshots
