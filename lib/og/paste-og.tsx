@@ -35,7 +35,8 @@ export async function pasteOgImage(id: string): Promise<ImageResponse> {
     )
   }
 
-  const title = paste.title || 'Untitled'
+  // Encrypted pastes keep their (plain-text) title out of link previews.
+  const title = paste.isEncrypted ? 'Encrypted paste' : paste.title || 'Untitled'
   const badges: string[] = []
   if (paste.language && paste.language !== 'plaintext') badges.push(paste.language)
   if (paste.isEncrypted) badges.push('Encrypted')

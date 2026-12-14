@@ -11,6 +11,12 @@ export const Route = createFileRoute('/$id_/raw')({
           if (content === null) {
             return Response.json({ error: 'Paste not found' }, { status: 404 })
           }
+          if (content === 'sealed') {
+            return Response.json(
+              { error: 'This paste burns after reading. Open it from its page.' },
+              { status: 403, headers: { 'Cache-Control': 'no-store' } }
+            )
+          }
 
           return new Response(content, {
             headers: {

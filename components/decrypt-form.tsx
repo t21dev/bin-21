@@ -2,18 +2,26 @@ import { useEffect, useRef, useState } from 'react'
 import { KeyRound, LockKeyhole, Unlock } from 'lucide-react'
 
 interface DecryptFormProps {
-  encryptedContent: string
+  /**
+   * Resolves to the ciphertext. For a burn-after-read paste this opens (and
+   * deletes) it on the server, so it is called at most once: the result is kept
+   * here and a wrong password can be retried without fetching again.
+   * Null means the paste is gone.
+   */
+  getEncryptedContent: () => Promise<string | null>
   iv: string
   salt: string
+  burnAfter?: boolean
   onDecrypted: (content: string) => void
 }
 
-export function DecryptForm({ encryptedContent, iv, salt, onDecrypted }: DecryptFormProps) {
+export function DecryptForm({ getEncryptedContent, iv, salt, burnAfter, onDecrypted }: DecryptFormProps) {
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [shake, setShake] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
+  const ciphertext = useRef<Promise<string | null> | null>(null)
 
   // Drop the typed password when this unmounts (navigating away), so it never
   // lingers in memory.
@@ -28,6 +36,22 @@ export function DecryptForm({ encryptedContent, iv, salt, onDecrypted }: Decrypt
     if (!password) return
     setLoading(true)
     setError('')
+
+    let encryptedContent: string | null
+    try {
+      ciphertext.current ??= getEncryptedContent()
+      encryptedContent = await ciphertext.current
+    } catch {
+      ciphertext.current = null
+      setError('Couldn’t load the paste. Check your connection and try again.')
+      setLoading(false)
+      return
+    }
+    if (encryptedContent === null) {
+      setError('This paste has already been opened, or it has expired.')
+      setLoading(false)
+      return
+    }
 
     try {
       const encoder = new TextEncoder()
@@ -64,6 +88,9 @@ export function DecryptForm({ encryptedContent, iv, salt, onDecrypted }: Decrypt
       <div className="grid gap-1">
         <h2 className="text-base font-semibold">This paste is encrypted</h2>
         <p className="text-sm text-[var(--text-muted)]">Enter the password to decrypt it in your browser.</p>
+        {burnAfter && (
+          <p className="text-sm text-[var(--text-muted)]">It burns after reading: Decrypt deletes it from the server. Keep this tab open until you’ve copied what you need.</p>
+        )}
       </div>
       <form
         className="flex w-full max-w-sm flex-col gap-2 sm:flex-row"

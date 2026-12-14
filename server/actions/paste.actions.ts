@@ -72,6 +72,21 @@ export const createPaste = createServerFn({ method: 'POST' })
 export interface PastePageData {
   paste: PasteWithContent
   highlightedHtml?: string
+  /**
+   * Burn-after-read: the page carries metadata only (content is ''), and the
+   * content arrives from openBurnPastePage when the reader clicks Open or Decrypt.
+   */
+  sealed?: boolean
+}
+
+async function highlightFor(paste: PasteWithContent): Promise<string | undefined> {
+  // Server-side syntax highlighting (skip for encrypted/markdown)
+  if (paste.isEncrypted || paste.language === 'markdown') return undefined
+  try {
+    return await highlightCodeCached(paste.content, paste.language)
+  } catch {
+    return undefined // Fall back to plain text
+  }
 }
 
 /**
@@ -97,18 +112,17 @@ export const getPastePage = createServerFn({ method: 'GET' })
       }
     }
 
+    // Burn-after-read: a GET never reveals or counts it. Link previews and
+    // crawlers fetch the link too, and would otherwise burn it before the
+    // recipient clicks.
+    const meta = await pasteService.readPasteMetadata(data.id)
+    if (!meta) return null
+    if (meta.burnAfter) return { paste: { ...meta, content: '' }, sealed: true }
+
     const paste = await pasteService.readPaste(data.id)
     if (!paste) return null
 
-    // Server-side syntax highlighting (skip for encrypted/markdown)
-    let highlightedHtml: string | undefined
-    if (!paste.isEncrypted && paste.language !== 'markdown') {
-      try {
-        highlightedHtml = await highlightCodeCached(paste.content, paste.language)
-      } catch {
-        // Fall back to plain text
-      }
-    }
+    const highlightedHtml = await highlightFor(paste)
 
     // Read first, then record: a burn-after-read paste is deleted by
     // recordView, and the content above has already been fetched.
@@ -121,4 +135,17 @@ export const getPastePage = createServerFn({ method: 'GET' })
       paste: { ...paste, viewCount: paste.viewCount + (data.record ? 1 : 0) },
       highlightedHtml,
     }
+  })
+
+/**
+ * Opens a burn-after-read paste and deletes it. POST only (the Open and
+ * Decrypt buttons), so nothing that merely fetches the link can call it.
+ * Returns ciphertext for encrypted pastes; they are decrypted in the browser.
+ */
+export const openBurnPastePage = createServerFn({ method: 'POST' })
+  .validator((d: { id: string }) => ({ id: String(d.id) }))
+  .handler(async ({ data }): Promise<PastePageData | null> => {
+    const paste = await pasteService.openBurnPaste(data.id)
+    if (!paste) return null
+    return { paste, highlightedHtml: await highlightFor(paste) }
   })

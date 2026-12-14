@@ -185,7 +185,7 @@ export function PasteForm() {
           setPreviewHtml('')
           setServerError('')
           setSheetOpen(false)
-          navigate({ to: '/$id', params: { id: result.data.id } })
+          navigate({ to: '/$id', params: { id: result.data.id }, state: { createdPaste: result.data.id } })
         } else {
           setServerError(result.error || 'Failed to create paste')
         }
@@ -224,7 +224,7 @@ export function PasteForm() {
           <input
             id="paste-title"
             type="text"
-            placeholder="Untitled paste"
+            placeholder={isEncrypted ? 'Title (not encrypted)' : 'Untitled paste'}
             {...register('title')}
             maxLength={255}
             autoComplete="off"
@@ -331,7 +331,7 @@ export function PasteForm() {
               {errors.password ? (
                 <p role="alert" className="mt-1.5 text-xs text-error">{errors.password.message}</p>
               ) : (
-                <p className="mt-1.5 text-xs text-[var(--text-faint)]">AES-256 in your browser. The password never reaches the server.</p>
+                <p className="mt-1.5 text-xs text-[var(--text-faint)]">AES-256 in your browser. The password never reaches the server. The title isn&apos;t encrypted, so keep secrets out of it.</p>
               )}
             </div>
           </div>

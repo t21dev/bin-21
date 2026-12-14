@@ -116,14 +116,20 @@ export async function readPasteMetadata(id: string): Promise<PasteMetadata | nul
   }
 }
 
-export async function getRawContent(id: string): Promise<string | null> {
+/**
+ * Content for /raw. Burn-after-read pastes are refused ('sealed'): a GET must
+ * never reveal them, or a crawler, a link preview or a cached /raw response
+ * would read them without burning them. They open only through openBurnPaste.
+ */
+export async function getRawContent(id: string): Promise<string | 'sealed' | null> {
   const [paste] = await db
-    .select({ r2Key: pastes.r2Key, expiresAt: pastes.expiresAt })
+    .select({ r2Key: pastes.r2Key, expiresAt: pastes.expiresAt, burnAfter: pastes.burnAfter })
     .from(pastes)
     .where(eq(pastes.id, id))
     .limit(1)
 
   if (!paste || isExpired(paste.expiresAt)) return null
+  if (paste.burnAfter) return 'sealed'
 
   return getContent(paste.r2Key)
 }
@@ -134,14 +140,13 @@ export async function getRawContent(id: string): Promise<string | null> {
  * Records exactly one view. Must only be called at request time, once per real
  * page view — never from generateMetadata, a prerender, or a prefetch.
  *
- * Burn-after-read deletes on the 2nd view: the creator's own post-create
- * redirect is view 1, the recipient is view 2.
+ * Burn-after-read pastes never come through here: their page is sealed and
+ * they are counted and deleted by openBurnPaste.
  */
 export async function recordView(id: string): Promise<void> {
   const [paste] = await db
     .select({
       r2Key: pastes.r2Key,
-      burnAfter: pastes.burnAfter,
       expiresAt: pastes.expiresAt,
     })
     .from(pastes)
@@ -160,10 +165,48 @@ export async function recordView(id: string): Promise<void> {
 
   if (!updated) return
 
-  if (paste.burnAfter && updated.viewCount >= 2) {
+  if (isExpired(paste.expiresAt)) {
     await deletePaste(id, paste.r2Key)
-  } else if (isExpired(paste.expiresAt)) {
-    await deletePaste(id, paste.r2Key)
+  }
+}
+
+/**
+ * Opens a burn-after-read paste: returns its content (ciphertext, if encrypted)
+ * and deletes it. Only ever called from an explicit POST (the Open or Decrypt
+ * button), so link previews and crawlers, which only GET, can't use it up.
+ *
+ * The content is fetched before the row is claimed, so a storage error leaves
+ * the paste intact. The claim is an atomic DELETE ... RETURNING: of two
+ * concurrent openers exactly one gets the content.
+ */
+export async function openBurnPaste(id: string): Promise<PasteWithContent | null> {
+  const [paste] = await db.select().from(pastes).where(eq(pastes.id, id)).limit(1)
+  if (!paste || !paste.burnAfter || isExpired(paste.expiresAt)) return null
+
+  const content = await getContent(paste.r2Key)
+
+  const [claimed] = await db
+    .delete(pastes)
+    .where(and(eq(pastes.id, id), eq(pastes.burnAfter, true)))
+    .returning({ id: pastes.id })
+  if (!claimed) return null
+
+  await deleteContent(paste.r2Key)
+
+  return {
+    id: paste.id,
+    title: paste.title,
+    language: paste.language,
+    isEncrypted: paste.isEncrypted,
+    encryptionIv: paste.encryptionIv,
+    encryptionSalt: paste.encryptionSalt,
+    burnAfter: paste.burnAfter,
+    expiresAt: paste.expiresAt,
+    viewCount: paste.viewCount + 1,
+    sizeBytes: paste.sizeBytes,
+    createdAt: paste.createdAt,
+    metadata: paste.metadata,
+    content,
   }
 }
 

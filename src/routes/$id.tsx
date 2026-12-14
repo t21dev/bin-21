@@ -23,8 +23,14 @@ export const Route = createFileRoute('/$id')({
       return { meta: [{ title: 'Paste Not Found - Bin 21' }, { name: 'robots', content: 'noindex' }] }
     }
     const { paste } = loaderData
-    const title = `${paste.title || 'Untitled'} - Bin 21`
-    const description = paste.isEncrypted ? 'Encrypted paste on Bin 21' : `${paste.language} paste on Bin 21`
+    // An encrypted paste's title is stored in plain text; keep it out of the
+    // tab title and link previews (Slack, Discord, iMessage unfurl og:title).
+    const title = paste.isEncrypted ? 'Encrypted paste - Bin 21' : `${paste.title || 'Untitled'} - Bin 21`
+    const description = paste.isEncrypted
+      ? 'Encrypted paste on Bin 21'
+      : paste.burnAfter
+        ? 'Burn-after-read paste on Bin 21'
+        : `${paste.language} paste on Bin 21`
     return {
       meta: [
         { title },
@@ -51,10 +57,10 @@ export const Route = createFileRoute('/$id')({
 })
 
 function PastePage() {
-  const { paste, highlightedHtml } = Route.useLoaderData()
+  const { paste, highlightedHtml, sealed } = Route.useLoaderData()
   return (
     <div className="mx-auto max-w-6xl px-4 pt-4 md:py-6">
-      <PasteViewer key={paste.id} paste={paste} highlightedHtml={highlightedHtml} />
+      <PasteViewer key={paste.id} paste={paste} highlightedHtml={highlightedHtml} sealed={sealed} />
     </div>
   )
 }

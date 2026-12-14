@@ -24,4 +24,8 @@ declare module '@tanstack/react-router' {
   interface Register {
     router: ReturnType<typeof getRouter>
   }
+  interface HistoryState {
+    /** Set by the paste form on its redirect, so the viewer knows the creator is looking. */
+    createdPaste?: string
+  }
 }
