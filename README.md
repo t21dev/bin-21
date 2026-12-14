@@ -56,6 +56,7 @@
 - **Fast navigation** - Hover preloading, skeleton loaders, a route progress bar and native View Transitions
 - **Bot Protection** - Honeypot fields, time-based detection, JS challenges
 - **Rate Limiting** - In-memory sliding window rate limiter
+- **Flexible Storage** - Paste content goes in any S3-compatible bucket, or as plain files on disk with no bucket at all (ideal for a home lab: one container, one volume)
 - **Admin Analytics** - Optional `/admin` dashboard (paste/view totals, language mix, size distribution, activity over time). Disabled unless `ADMIN_TOKEN` is set
 - **Open Source** - MIT licensed. Self-host it, fork it, contribute to it
 
@@ -67,14 +68,14 @@
 | Language | TypeScript 5 (strict mode) |
 | Styling | Tailwind CSS 4, Geist + Geist Mono, [Lucide](https://lucide.dev) icons |
 | Database | SQLite via [Drizzle ORM](https://orm.drizzle.team) + [better-sqlite3](https://github.com/WiseLibs/better-sqlite3) |
-| Object Storage | Any S3-compatible store: a [Railway Bucket](https://docs.railway.com/storage-buckets), [Cloudflare R2](https://developers.cloudflare.com/r2/), MinIO |
+| Content Storage | Local filesystem, or any S3-compatible store: a [Railway Bucket](https://docs.railway.com/storage-buckets), [Cloudflare R2](https://developers.cloudflare.com/r2/), MinIO |
 | Syntax Highlighting | [Shiki](https://shiki.style) (150+ languages) |
 | Markdown | [React Markdown](https://github.com/remarkjs/react-markdown) + remark-gfm |
 | Encryption | Web Crypto API (AES-256-GCM + PBKDF2) |
 | Rate Limiting | In-memory sliding window (single-instance by design) |
 | Charts | [Recharts](https://recharts.org) + [Evil Charts](https://evilcharts.com) (admin analytics) |
 | Validation | [Zod](https://zod.dev) |
-| Deployment | [Railway](https://railway.com): one service, a volume and a bucket |
+| Deployment | [Railway](https://railway.com): one service, a volume and an optional bucket |
 
 ## Architecture
 
@@ -88,7 +89,7 @@ bin-21/
     styles.css            # Design tokens + component styles
   server/
     actions/              # Server functions (entry points, Zod validation)
-    services/             # Core business logic (DB, R2, stats)
+    services/             # Core business logic (DB, content storage: S3 or filesystem, stats)
   lib/
     db/                   # Drizzle schema, SQLite client, migrations
     shiki.ts              # Syntax highlighter (JS regex engine, bounded caches)
@@ -104,7 +105,7 @@ bin-21/
   types/                  # Shared TypeScript types
 ```
 
-**Data flow:** Client form -> server function (validates with Zod) -> Service (uploads content to object storage, saves metadata to SQLite) -> Returns paste ID -> Redirect to view page.
+**Data flow:** Client form -> server function (validates with Zod) -> Service (writes content to the bucket or disk, saves metadata to SQLite) -> Returns paste ID -> Redirect to view page.
 
 Paste content is stored in S3-compatible object storage (a Railway Bucket, Cloudflare R2, MinIO, ...), never in the database. Encrypted pastes use client-side AES-256-GCM - the password never reaches the server.
 
@@ -112,7 +113,8 @@ Paste content is stored in S3-compatible object storage (a Railway Bucket, Cloud
 
 ## Run it locally
 
-You need Node.js 20+ and Docker (for MinIO, a local S3-compatible store that holds paste content).
+You need Node.js 20+. Docker is optional: `npm run bootstrap` starts MinIO (a local S3-compatible store), but with the
+`S3_*` values left empty paste content is simply stored as files in `.data/storage`.
 
 ```bash
 git clone https://github.com/t21dev/bin-21.git
@@ -127,7 +129,8 @@ start. The admin dashboard is at [/admin](http://localhost:3000/admin); sign in 
 `npm run bootstrap` never overwrites an existing `.env`, and tells you when Docker isn't running.
 
 To use Cloudflare R2, AWS S3 or another store instead of MinIO, set the `S3_*` values in `.env` (or the older `R2_*`
-ones); `.env.example` explains each variable.
+ones); `.env.example` explains each variable. To skip object storage entirely, leave the `S3_*` values empty: paste
+content is then stored as files in `.data/storage` (no Docker needed).
 
 > `JANITOR_ENABLED` stays off locally. It deletes expired pastes **and their objects**, so a dev machine pointed at a
 > production bucket would reclaim live storage.
@@ -167,7 +170,9 @@ Turn on **automated volume backups** for the volume: it is the only copy of your
 By hand instead: connect this repo to a service, attach a volume at `/data`, and set the `S3_*` (or `R2_*`) variables
 from `.env.example`. On Railway, `DATABASE_PATH`, `JANITOR_ENABLED` and `NEXT_PUBLIC_APP_URL` default correctly.
 
-No database or cache service is needed: one service, a volume and a bucket.
+No database or cache service is needed: one service, a volume and a bucket. The bucket is optional too: without the
+`S3_*` variables, paste content is stored on the volume (`/data/storage`). See the
+[Self-Hosting Guide](SELF-HOSTING.md#paste-content-storage).
 
 ### Docker
 

@@ -48,7 +48,7 @@ npm run db:push      # Push schema directly (dev shortcut, skips migration files
 
 ### Key technical decisions
 
-- **Paste content in Cloudflare R2**, metadata in SQLite. Content is never stored in the DB.
+- **Paste content in object storage or on disk**, metadata in SQLite. Content is never stored in the DB. `storage.service.ts` has two drivers: `s3` (any S3-compatible bucket, `S3_*`/`R2_*`) and `fs` (files under `STORAGE_PATH`, default `<db dir>/storage`). `STORAGE_DRIVER` picks one; unset means S3 if configured, else fs. The AWS SDK is imported lazily, so fs installs never load it. Keys are `pastes/<id>`, validated so they can't escape the storage root.
 - **SQLite via `better-sqlite3`** (not `node:sqlite`: drizzle-kit can't generate migrations for it). WAL mode; migrations run on boot, safe because the volume guarantees a single process. In production `DATABASE_PATH` must be absolute.
 - **Reads never mutate; views are recorded exactly once.** `readPaste`/`readPasteMetadata` are pure; `recordView` is the only view-counting write (it also deletes burn-after-read pastes on their 2nd view). The `/$id` loader passes `record: !preload` to `getPastePage`, because TanStack loaders also run on hover/focus **preloads**: recording there would burn pastes before the recipient opens them. The route sets `staleTime: 0`, `gcTime: 0`, `preloadStaleTime: 0`. **Verify view counts and burn-after-read after touching `src/routes/$id.tsx` or `getPastePage`.**
 - **Rate limiting** is in-memory (`lib/rate-limit.ts`). Document requests are charged in `src/start.ts`; client-side navigations reach the paste through an RPC call to `/_serverFn/...`, so `getPastePage` charges those itself. Every POST (all server-function mutations) counts against the `create` budget, as Server Actions did under Next.
@@ -70,7 +70,9 @@ npm run db:push      # Push schema directly (dev shortcut, skips migration files
 
 See `.env.example`. Key ones:
 - `DATABASE_PATH` - SQLite file path (`/data/bin21.db` on Railway; defaults to `./.data/bin21.db`)
-- `R2_*` - Cloudflare R2 credentials
+- `STORAGE_DRIVER` - `fs` or `s3`; unset means S3 when configured, else filesystem
+- `STORAGE_PATH` - fs driver folder (defaults next to the SQLite file; absolute in production)
+- `S3_*` / `R2_*` - S3-compatible bucket credentials
 - `NEXT_PUBLIC_APP_URL` - Public app URL for share links and OG tags (read at build time)
 - `JANITOR_ENABLED` - set `true` only on the server; it deletes real R2 objects
 - `ADMIN_TOKEN` - enables `/admin` analytics. Unset means the route 404s
