@@ -5,8 +5,8 @@ Deploy your own instance of Bin 21 on your infrastructure.
 ## Prerequisites
 
 - **Node.js 20+**
-- **S3-compatible object storage** — stores paste content (Cloudflare R2, AWS S3, MinIO, Backblaze B2, etc.)
-- **Persistent disk** — for the SQLite file holding paste metadata
+- **Persistent disk** — for the SQLite file holding paste metadata and, by default, the paste content
+- **S3-compatible object storage** (optional) — Cloudflare R2, AWS S3, MinIO, Backblaze B2, etc., if you'd rather keep paste content in a bucket
 
 No database or cache server is required. Paste metadata lives in a SQLite file; rate limiting is in-memory.
 
@@ -26,7 +26,22 @@ Path to the SQLite file. Defaults to `./.data/bin21.db`. Point this at a **persi
 
 Back this file up. It is the only copy of your paste metadata. Because SQLite runs in WAL mode, copy it with `sqlite3 bin21.db ".backup out.db"` rather than `cp`, which can capture a torn write.
 
-### Object Storage (required)
+### Paste content storage
+
+Paste content is stored either as **files on disk** or in an **S3-compatible bucket**.
+
+```env
+STORAGE_DRIVER=       # fs | s3 | unset
+STORAGE_PATH=/data/storage
+```
+
+With `STORAGE_DRIVER` unset, Bin 21 uses S3 when the `S3_*` (or `R2_*`) variables are set and the filesystem otherwise, so a home-lab install needs no bucket at all. Set it to pick one explicitly; `s3` without credentials fails at startup instead of falling back.
+
+**Filesystem.** Each paste is one file under `STORAGE_PATH`. The default is a `storage` folder next to the SQLite file (`/data/storage` when `DATABASE_PATH=/data/bin21.db`), so both live on the same volume and one backup covers both. In production the path must be absolute and its parent must exist; the app refuses to write to an unmounted path.
+
+Switching drivers does not move existing content: pastes created under the old driver become unreadable. Copy the objects across first (the bucket key `pastes/<id>` is the file path `<STORAGE_PATH>/pastes/<id>`).
+
+#### S3-compatible bucket
 
 ```env
 S3_ENDPOINT=https://s3.us-east-1.amazonaws.com
@@ -103,11 +118,13 @@ docker build --build-arg NEXT_PUBLIC_APP_URL=https://paste.example.com -t bin21 
 docker run -p 3000:3000 -v bin21data:/data --env-file .env bin21
 ```
 
-The `-v` is not optional. Without a volume the SQLite file lives in the container's writable layer and every paste is lost on restart.
+The `-v` is not optional. Without a volume the SQLite file (and file-stored paste content) lives in the container's writable layer and every paste is lost on restart.
+
+With no `S3_*` variables in `.env`, paste content is stored as files in the same volume, under `/data/storage`. That is the whole setup for a home lab: one container, one volume.
 
 ### Option 2: Docker Compose
 
-A single service plus a volume for the SQLite file:
+A single service plus a volume for the SQLite file. Drop the `S3_*` lines to store paste content on the volume too:
 
 ```yaml
 services:
@@ -204,7 +221,7 @@ The `X-Forwarded-For` and `X-Real-IP` headers are important — the rate limiter
 
 ## Using MinIO for fully local storage
 
-For fully self-contained storage, use [MinIO](https://min.io) as a drop-in S3-compatible replacement.
+The built-in filesystem driver (above) is the simplest fully local option. If you want an S3 API anyway, [MinIO](https://min.io) is a drop-in S3-compatible store.
 
 Add to your Docker Compose:
 
@@ -250,6 +267,8 @@ The SQLite file is the only copy of your paste metadata. Back it up with SQLite'
 ```bash
 sqlite3 /data/bin21.db ".backup /backups/bin21-$(date +%F).db"
 ```
+
+With the filesystem driver, also back up `STORAGE_PATH` (`/data/storage` by default). Paste files are written once and never modified, so a plain copy or `rsync` is safe.
 
 On Railway, enable automated volume backups.
 
